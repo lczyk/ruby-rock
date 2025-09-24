@@ -9,3 +9,5 @@ execute: |
   docker run --rm -v $PWD:/rootfs my-rock-name:latest exec ruby /rootfs/ruby_webrick_test.rb
 
   docker run --rm -v $PWD:/rootfs my-rock-name:latest exec ruby /rootfs/ruby_xmlrpc_test.rb
+
+  docker run --rm -v $PWD:/rootfs my-rock-name:latest exec ruby /rootfs/ruby_rexml_test.rb
