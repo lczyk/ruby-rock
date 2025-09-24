@@ -11,3 +11,8 @@ execute: |
   docker run --rm -v $PWD:/rootfs my-rock-name:latest exec ruby /rootfs/ruby_xmlrpc_test.rb
 
   docker run --rm -v $PWD:/rootfs my-rock-name:latest exec ruby /rootfs/ruby_rexml_test.rb
+
+  # Copy the /var/lib/chisel/manifest.wall file out of the container
+  # and check that it contains an entry for rexml with the correct hash
+  ./extract_manifest.sh ../../../*.rock > manifest.wall.json
+  ./test_manifest_rexml.sh manifest.wall.json
