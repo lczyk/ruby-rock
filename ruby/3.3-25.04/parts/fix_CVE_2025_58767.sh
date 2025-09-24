@@ -14,7 +14,7 @@ function fatal() { echo "$*" >&2; exit 1; }
 # and includes some backwards compatibility fixes over 3.4.2
 # https://github.com/advisories/GHSA-c2f4-jgmc-q2r5
 
-REXML_GEM=$(find "$CRAFT_PART_INSTALL/usr/lib/ruby/gems/" -type d -name 'rexml-*' -print -quit)
+REXML_GEM=$(find "$CRAFT_PART_INSTALL/usr/lib/ruby/gems/3.3.0/gems" -type d -name 'rexml-*' -print -quit)
 [ -z "$REXML_GEM" ] && fatal "Could not find rexml gem"
 
 function patch_rexml() {
@@ -29,29 +29,35 @@ function patch_rexml() {
     mkdir -p /tmp/rexml
     tar -xzf /tmp/rexml.tar.gz -C /tmp/rexml --strip-components=1
 
-    # List of files and directories in the original gem to include in the new version
-    # this will end up excluding things like tests, docs, etc.
-    # this should be: "doc NEWS.md lib README.md LICENSE.txt"
-    to_include=$(find "$REXML_GEM" -maxdepth 1 -printf '%P\n')
+    (
+        cd /tmp/rexml || exit 1
+        gem build rexml.gemspec
+        [ ! -f "rexml-$NEW_VERSION.gem" ] && fatal "Could not build rexml gem"
+        export GEM_HOME="$CRAFT_PART_INSTALL/usr/lib/ruby/gems/3.3.0"
+        export GEM_PATH=$GEM_HOME
+        gem list | grep -E "^rexml \($OLD_VERSION\)" || fatal "Old rexml version $OLD_VERSION not found in gem list"
+        gem uninstall \
+            --all \
+            -ignore-dependencies \
+            --executables \
+            --force \
+            rexml -v "$OLD_VERSION"
+        gem install \
+            --no-document \
+            --force \
+            --ignore-dependencies \
+            --conservative \
+            --local \
+            --verbose \
+            "rexml-$NEW_VERSION.gem"
+    )
 
-    rm -rf "$REXML_GEM"
-    REXML_GEM=$(dirname "$REXML_GEM")/rexml-$NEW_VERSION
-    mkdir -p "$REXML_GEM"
-    for item in $to_include; do
-        [ -e "/tmp/rexml/$item" ] && mv "/tmp/rexml/$item" "$REXML_GEM/"
-    done
-
-    # also patch the gemspec file
-    # /usr/lib/ruby/gems/3.3.0/specifications/rexml-3.3.9.gemspec
-    local gemspec_file="$(dirname "$REXML_GEM")/../specifications/rexml-$OLD_VERSION.gemspec"
-    [ ! -f "$gemspec_file" ] && fatal "Could not find gemspec file ($gemspec_file)"
-    rm -f "$gemspec_file"
-    gemspec_file="$(dirname "$REXML_GEM")/../specifications/rexml-$NEW_VERSION.gemspec"
-    [ -f /tmp/rexml/rexml.gemspec ] || fatal "Could not find new gemspec file (/tmp/rexml/rexml.gemspec)"
-    mv /tmp/rexml/rexml.gemspec "$gemspec_file"
+    # update the path to the new gem
+    REXML_GEM="$CRAFT_PART_INSTALL/usr/lib/ruby/gems/3.3.0/gems/rexml-$NEW_VERSION"
+    [ -d "$REXML_GEM" ] || fatal "Could not find new rexml gem at $REXML_GEM"
 }
 
-# spellchecker: ignore zstdcat jsonwall attlistdecl
+# spellchecker: ignore zstdcat jsonwall attlistdecl zstd
 function patch_chisel_manifest() {
     local manifest_file="$CRAFT_PART_INSTALL/var/lib/chisel/manifest.wall"
     [ ! -f "$manifest_file" ] && fatal "Could not find chisel manifest file ($manifest_file)"
@@ -72,15 +78,15 @@ function patch_chisel_manifest() {
     cat /tmp/manifest.wall.json | sed -e "/rexml-$OLD_VERSION/d" | sponge /tmp/manifest.wall.json
 
     # recreate content entries for the new rexml gem. they look kind of like this:
-    # {"kind":"content","slice":"libruby3.3_core","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-3.3.9/lib/rexml/attlistdecl.rb"}
-    # {"kind":"content","slice":"libruby3.3_core","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-3.3.9/lib/rexml/attribute.rb"}
+    # {"kind":"content","slice":"libruby3.3_core","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-<new-version>/lib/rexml/attlistdecl.rb"}
+    # {"kind":"content","slice":"libruby3.3_core","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-<new-version>/lib/rexml/attribute.rb"}
     local rexml_gem="${REXML_GEM#"$CRAFT_PART_INSTALL"}" # make path relative to root in the rock
     find "$REXML_GEM" -printf "{\"kind\":\"content\",\"slice\":\"libruby3.3_core\",\"path\":\"$rexml_gem/%P\"}\n" | \
         sponge -a /tmp/manifest.wall.json
 
     # recreate path entries for the new rexml gem. they look kind of like this:
-    # {"kind":"path","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-3.3.9/","mode":"0755","slices":["libruby3.3_core"]}
-    # {"kind":"path","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-3.3.9/LICENSE.txt","mode":"0644","slices":["libruby3.3_core"],"sha256":"a5e3042dacb53eebda91f3b1caefbfec8307711df8c4ed1ed20e4e97c43307a4","size":1282}
+    # {"kind":"path","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-<new-version>/","mode":"0755","slices":["libruby3.3_core"]}
+    # {"kind":"path","path":"/usr/lib/ruby/gems/3.3.0/gems/rexml-<new-version>/LICENSE.txt","mode":"0644","slices":["libruby3.3_core"],"sha256":"a5e3042dacb53eebda91f3b1caefbfec8307711df8c4ed1ed20e4e97c43307a4","size":1282}
     ( # directories
         find "$REXML_GEM" -type d | while read -r dir; do
             local mode=$(stat -c '%04a' "$dir")
@@ -101,10 +107,14 @@ function patch_chisel_manifest() {
     ) | sponge -a /tmp/manifest.wall.json
 
     # recreate the gemspec entry
-    # {"kind":"content","slice":"libruby3.3_core","path":"/usr/lib/ruby/gems/3.3.0/specifications/rexml-3.3.9.gemspec"}
-    local gemspec_file="${gemspec_file#"$CRAFT_PART_INSTALL"}"
-    echo "{\"kind\":\"content\",\"slice\":\"libruby3.3_core\",\"path\":\"$gemspec_file\"}" >> /tmp/manifest.wall.json
-    echo "{\"kind\":\"path\",\"path\":\"$gemspec_file\",\"mode\":\"0644\",\"slices\":[\"libruby3.3_core\"],\"sha256\":\"$(sha256sum "$CRAFT_PART_INSTALL$gemspec_file" | cut -d' ' -f1)\",\"size\":$(stat -c '%s' "$CRAFT_PART_INSTALL$gemspec_file")}" >> /tmp/manifest.wall.json
+    # {"kind":"content","slice":"libruby3.3_core","path":"/usr/lib/ruby/gems/3.3.0/specifications/rexml-<new-version>.gemspec"}
+    local gemspec_file="/usr/lib/ruby/gems/3.3.0/specifications/rexml-$NEW_VERSION.gemspec"
+    [ ! -f "$CRAFT_PART_INSTALL$gemspec_file" ] && fatal "Could not find gemspec file ($CRAFT_PART_INSTALL$gemspec_file)"
+    local mode=$(stat -c '%04a' "$CRAFT_PART_INSTALL$gemspec_file")
+    local sha=$(sha256sum "$CRAFT_PART_INSTALL$gemspec_file" | cut -d' ' -f1)
+    local size=$(stat -c '%s' "$CRAFT_PART_INSTALL$gemspec_file")
+    echo "{\"kind\":\"path\",\"path\":\"$gemspec_file\",\"mode\":\"$mode\",\"slices\":[\"libruby3.3_core\"],\"sha256\":\"$sha\",\"size\":$size}" | \
+        sponge -a /tmp/manifest.wall.json
 
     # finally, recreate the header line with updated count
     local n_lines=$(wc -l < /tmp/manifest.wall.json)

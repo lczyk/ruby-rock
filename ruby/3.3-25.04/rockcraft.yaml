@@ -30,7 +30,7 @@ parts:
     source: https://github.com/canonical/chisel-releases.git
     source-type: git
     source-branch: ubuntu-25.04
-    build-packages: [jq, curl, zstd]
+    build-packages: [jq, curl, zstd, moreutils, ruby-dev, build-essential]
     override-build: |
       bash /root/project/parts/ruby_override_build.sh
       bash /root/project/parts/fix_CVE_2025_58767.sh
