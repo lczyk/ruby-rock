@@ -30,12 +30,7 @@ parts:
     source: https://github.com/canonical/chisel-releases.git
     source-type: git
     source-branch: ubuntu-25.04
-    override-build: |
-      chisel cut --release ./ --root ${CRAFT_PART_INSTALL} \
-          base-files_base \
-          base-files_release-info \
-          base-files_chisel \
-          ruby_core
+    override-build: bash /root/project/ruby_override_build.sh
 
   deb-security-manifest:
     plugin: make
